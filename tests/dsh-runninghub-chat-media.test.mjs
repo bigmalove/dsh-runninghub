@@ -118,3 +118,11 @@ test('正文图片：新宿主优先用酒馆自己的大图查看器（tavernUi
   assert.match(source, /tavernUiApi\.openImage\(\{ src: url, alt: caption \|\| '插图' \}\)/)
   assert.match(source, /setOpen\(true\)/)
 })
+
+test('大图查看器：移动端全屏铺满（挂载到 body + top layer + 100% 视口，不再右侧留边）', () => {
+  assert.match(source, /ReactDOM\.createPortal\(viewer, document\.body\)/, '查看器应挂到 document.body，避开楼层/面板包含块裁切')
+  assert.match(source, /\.rh-image-viewer,\.rh-image-viewer:modal,\.rh-image-viewer\[open\],\.rh-image-viewer\[popover\]\{[^}]*inset:0!important[^}]*width:100%!important[^}]*height:100%!important[^}]*max-width:none!important/)
+  assert.match(source, /dialog\.showPopover\(\)/, 'showModal 不可用时应退回 popover top layer')
+  assert.doesNotMatch(source, /className: 'rh-image-viewer'[\s\S]{0,400}width: '100vw'/, '查看器外框不再写死 100vw')
+  assert.match(source, /className: 'rh-media-thumb-link'[^}]*onClick: event => openGeneratedImage\(event, image\)/, '工作台图片缩略图点击也走大图查看器')
+})

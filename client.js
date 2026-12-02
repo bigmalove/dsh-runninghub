@@ -2,6 +2,8 @@ window.__ModuleLoader__.load({
   id: 'dsh-runninghub',
   factory(require) {
     const React = require('react')
+    let ReactDOM = null
+    try { ReactDOM = require('react-dom') } catch { ReactDOM = null }
     const h = React.createElement
     const { useEffect, useRef, useState } = React
     const API = '/api/dsh-runninghub'
@@ -17,7 +19,7 @@ window.__ModuleLoader__.load({
     let tavernUiApi = null
     const own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key)
     // 与 index.mjs 的 PLUGIN_VERSION 对齐；对不上说明宿主侧还是旧代码（测试里有断言）。
-    const CLIENT_VERSION = '0.1.48'
+    const CLIENT_VERSION = '0.1.49'
     const message = error => typeof error === 'string' ? error : error?.message || '未知错误'
     // 探测结果的统一说法：保存和「检查连接」共用，不把原始错误当成成功。
     // 一键复制：手机上很多 WebView/非安全上下文没有 navigator.clipboard，退回 execCommand。
@@ -336,7 +338,8 @@ window.__ModuleLoader__.load({
 .dsh-tavern-illustration[data-kind="dsh-runninghub/media"] img{display:block;width:100%;height:auto;max-width:100%;max-height:none;object-fit:contain}
 .rh-chat-image-box{display:block;align-self:stretch;width:100%;max-width:100%}
 img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-width:100%!important;max-height:none!important;object-fit:contain;border-radius:12px;cursor:zoom-in;-webkit-touch-callout:none}
-.rh-image-viewer::backdrop{background:rgba(0,0,0,.92)}
+.rh-image-viewer,.rh-image-viewer:modal,.rh-image-viewer[open],.rh-image-viewer[popover]{position:fixed!important;inset:0!important;top:0!important;right:0!important;bottom:0!important;left:0!important;width:100%!important;height:100%!important;min-width:100%!important;min-height:100%!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;border:0!important;z-index:2147483647!important;box-sizing:border-box!important;background:rgba(0,0,0,.94)!important;overflow:hidden!important}
+.rh-image-viewer::backdrop{background:rgba(0,0,0,.94)}
 `
     // 原生 APK 的 WebView 里，宿主插图容器的样式和桌面端不完全一样，光靠样式表撑不开宽度：
     // 图片挂载后从 img 往上走到插图容器为止，把这几层逐个改成「拉伸 + 100% 列宽」，
@@ -424,9 +427,18 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
       useEffect(() => {
         const dialog = dialogRef.current
         if (!dialog) return undefined
+        let openedAsPopover = false
         if (typeof dialog.showModal === 'function') {
-          try { if (!dialog.open) dialog.showModal() } catch { dialog.setAttribute('open', '') }
-        } else dialog.setAttribute('open', '')
+          try { if (!dialog.open) dialog.showModal() } catch { /* 退回 popover / open */ }
+        }
+        if (!dialog.open && typeof dialog.showPopover === 'function') {
+          try {
+            dialog.setAttribute('popover', 'manual')
+            if (!dialog.matches || !dialog.matches(':popover-open')) dialog.showPopover()
+            openedAsPopover = true
+          } catch { /* 退回 open */ }
+        }
+        if (!dialog.open && !openedAsPopover) dialog.setAttribute('open', '')
         // React 的 wheel 是被动监听，不能 preventDefault；这里挂原生监听。
         const stage = stageRef.current
         const onWheel = event => {
@@ -437,7 +449,9 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
         stage?.addEventListener('wheel', onWheel, { passive: false })
         return () => {
           stage?.removeEventListener('wheel', onWheel)
-          try { if (dialog.open) dialog.close() } catch {}
+          try { if (openedAsPopover && typeof dialog.hidePopover === 'function' && (!dialog.matches || dialog.matches(':popover-open'))) dialog.hidePopover() } catch {}
+          try { if (dialog.open && typeof dialog.close === 'function') dialog.close() } catch {}
+          try { dialog.removeAttribute('open') } catch {}
         }
       }, [])
 
@@ -502,17 +516,17 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
 
       const stop = event => event.stopPropagation()
       const hint = (caption ? caption + ' · ' : '') + (view.scale > 1 ? Math.round(view.scale * 100) + '% · 双击还原' : '双指缩放 · 双击放大 · 点黑底关闭')
-      return h('dialog', {
+      const viewer = h('dialog', {
         ref: dialogRef, className: 'rh-image-viewer', 'aria-label': '查看图片',
         onCancel: event => { event.preventDefault(); onClose() },
         onClick: stop, onPointerDown: stop, onTouchStart: stop,
-        style: { position: 'fixed', inset: 0, width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none', margin: 0, padding: 0,
-          border: 0, background: 'rgba(0,0,0,.94)', color: '#e9f0f9', overflow: 'hidden', boxSizing: 'border-box' },
+        style: { position: 'fixed', inset: 0, top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', margin: 0, padding: 0,
+          border: 0, zIndex: 2147483647, background: 'rgba(0,0,0,.94)', color: '#e9f0f9', overflow: 'hidden', boxSizing: 'border-box' },
       },
         h('div', {
           ref: stageRef,
           onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp,
-          style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          style: { position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center',
             overflow: 'hidden', touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', cursor: view.scale > 1 ? 'grab' : 'zoom-in' },
         },
           h('img', {
@@ -536,6 +550,11 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
             textAlign: 'center', fontSize: 12, color: 'rgba(233,240,249,.75)', pointerEvents: 'none',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
         }, hint))
+      // 挂到 document.body，避开正文楼层 content-visibility / 面板 container-type 的包含块裁切，
+      // 移动端不再出现左侧盖住、右侧露底的情况。
+      return typeof ReactDOM?.createPortal === 'function' && typeof document !== 'undefined' && document.body
+        ? ReactDOM.createPortal(viewer, document.body)
+        : viewer
     }
     // 只装一次；样式挂在 head 上，正文重渲染不需要重新注入。
     function installChatMediaCss() {
@@ -1555,6 +1574,7 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
       const [regenerateNotice, setRegenerateNotice] = useState('')
       const [videoNotices, setVideoNotices] = useState([])
       const [player, setPlayer] = useState(null)
+      const [previewImage, setPreviewImage] = useState(null)
       const [playerMedia, setPlayerMedia] = useState({})
       const playerDialogRef = useRef(null)
       const playerCloseRef = useRef(null)
@@ -3096,6 +3116,17 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
         setPlayerMedia({})
         setPlayer({ job, item })
       }
+      function openGeneratedImage(event, item) {
+        if (!item || !isMediaUrl(item.url)) return
+        if (event && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (event.button != null && event.button !== 0))) return
+        event?.preventDefault?.()
+        event?.stopPropagation?.()
+        const caption = item.name || '生成图片'
+        if (typeof tavernUiApi?.openImage === 'function') {
+          try { tavernUiApi.openImage({ src: item.url, alt: caption }); return } catch (error) { console.warn('[dsh-runninghub] 酒馆大图查看器打开失败，改用插件自带查看器', error) }
+        }
+        setPreviewImage({ url: item.url, caption })
+      }
       function closePlayer() { setPlayer(null) }
       function dismissVideoNotice(id) {
         setVideoNotices(current => current.filter(notice => notice.id !== id))
@@ -3130,7 +3161,7 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
           media = h(VideoThumb, { item: video, className: 'rh-video-thumb-card rh-video-thumb-dense',
             label: '播放视频：' + jobLabel(job), onClick: () => openPlayer(job, video) })
         } else if (image) {
-          media = h('a', { className: 'rh-job-row-thumb', href: image.url, target: '_blank', rel: 'noreferrer', title: '打开图片' },
+          media = h('a', { className: 'rh-job-row-thumb', href: image.url, target: '_blank', rel: 'noreferrer', title: '打开图片', onClick: event => openGeneratedImage(event, image) },
             h('img', { src: image.url, alt: image.name || '生成图片', loading: 'lazy' }))
         } else if (audio) {
           media = h('div', { className: 'rh-job-wait rh-job-wait-dense', title: '音频产物' }, icon('audio', 14))
@@ -3186,7 +3217,7 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
           media = h(VideoThumb, { item: video, className: 'rh-video-thumb-card rh-video-thumb-cover',
             label: '播放视频：' + jobLabel(job), onClick: () => openPlayer(job, video) })
         } else if (image) {
-          media = h('a', { className: 'rh-media-thumb-link', href: image.url, target: '_blank', rel: 'noreferrer', title: '打开图片' },
+          media = h('a', { className: 'rh-media-thumb-link', href: image.url, target: '_blank', rel: 'noreferrer', title: '打开图片', onClick: event => openGeneratedImage(event, image) },
             h('img', { src: image.url, alt: image.name || '生成图片', loading: 'lazy' }))
         } else if (audio) {
           media = h('div', { className: 'rh-media-placeholder' }, icon('audio', 24), h('span', null, '音频产物'))
@@ -3666,7 +3697,8 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
             return applyReferenceFile(slot, file, libraryPicker.inSettings)
           },
         }) : null,
-        renderPlayer())
+        renderPlayer(),
+        previewImage ? h(ImageViewer, { url: previewImage.url, caption: previewImage.caption, onClose: () => setPreviewImage(null) }) : null)
     }
 
     return {
