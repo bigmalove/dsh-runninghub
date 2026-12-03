@@ -125,4 +125,7 @@ test('大图查看器：移动端全屏铺满（挂载到 body + top layer + 100
   assert.match(source, /dialog\.showPopover\(\)/, 'showModal 不可用时应退回 popover top layer')
   assert.doesNotMatch(source, /className: 'rh-image-viewer'[\s\S]{0,400}width: '100vw'/, '查看器外框不再写死 100vw')
   assert.match(source, /className: 'rh-media-thumb-link'[^}]*onClick: event => openGeneratedImage\(event, image\)/, '工作台图片缩略图点击也走大图查看器')
+  assert.match(source, /function watchHostImageViewer\(\)/, '调用宿主 openImage 后应校准 .fork-viewer 铺满完整视口')
+  assert.match(source, /tavernUiApi\.openImage\(\{ src: url, alt: caption \|\| '插图' \}\); watchHostImageViewer\(\)/)
+  assert.match(source, /function applyFullViewportBox\(node\)/)
 })

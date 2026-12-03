@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     let tavernUiApi = null
     const own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key)
     // 与 index.mjs 的 PLUGIN_VERSION 对齐；对不上说明宿主侧还是旧代码（测试里有断言）。
-    const CLIENT_VERSION = '0.1.49'
+    const CLIENT_VERSION = '0.1.50'
     const message = error => typeof error === 'string' ? error : error?.message || '未知错误'
     // 探测结果的统一说法：保存和「检查连接」共用，不把原始错误当成成功。
     // 一键复制：手机上很多 WebView/非安全上下文没有 navigator.clipboard，退回 execCommand。
@@ -365,6 +365,98 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
         current = current.parentElement
       }
     }
+    // 移动端 WebView/浏览器在页面横向撑宽或视觉视口缩放时，顶层 popover/dialog 的 100vw / inset:0
+    // 只按初始包含块铺开，会把最右侧一截宿主界面露出来。这里量取完整可视区并强制按像素铺满。
+    function measureFullViewport() {
+      if (typeof window === 'undefined' || typeof document === 'undefined') return null
+      const docEl = document.documentElement
+      const vv = window.visualViewport
+      const rootRect = document.querySelector?.('[data-slot="root"]')?.getBoundingClientRect?.()
+      const width = Math.ceil(Math.max(
+        Number(window.innerWidth) || 0,
+        Number(docEl?.clientWidth) || 0,
+        vv ? (Number(vv.width) || 0) + (Number(vv.offsetLeft) || 0) : 0,
+        rootRect && Number.isFinite(rootRect.right) ? rootRect.right : 0,
+      ))
+      const height = Math.ceil(Math.max(
+        Number(window.innerHeight) || 0,
+        Number(docEl?.clientHeight) || 0,
+        vv ? (Number(vv.height) || 0) + (Number(vv.offsetTop) || 0) : 0,
+        rootRect && Number.isFinite(rootRect.bottom) ? rootRect.bottom : 0,
+      ))
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+    function applyFullViewportBox(node) {
+      if (!node || !node.style) return false
+      const box = measureFullViewport()
+      if (!box) return false
+      const prev = node.dataset?.rhViewportBox || ''
+      const next = box.width + 'x' + box.height
+      const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null
+      const uncovered = !rect || rect.left > 1 || rect.top > 1 || rect.width < box.width - 1 || rect.height < box.height - 1
+      if (!prev && !uncovered) return false
+      if (prev === next && !uncovered) return false
+      const force = (name, value) => { try { node.style.setProperty(name, value, 'important') } catch {} }
+      force('position', 'fixed')
+      force('left', '0px')
+      force('top', '0px')
+      force('right', 'auto')
+      force('bottom', 'auto')
+      force('width', box.width + 'px')
+      force('height', box.height + 'px')
+      force('min-width', box.width + 'px')
+      force('min-height', box.height + 'px')
+      force('max-width', 'none')
+      force('max-height', 'none')
+      force('margin', '0px')
+      force('padding', '0px')
+      if (node.dataset) node.dataset.rhViewportBox = next
+      return prev !== next
+    }
+    let stopHostViewerWatch = null
+    function watchHostImageViewer() {
+      if (typeof window === 'undefined' || typeof document === 'undefined') return
+      try { stopHostViewerWatch?.() } catch {}
+      let disposed = false
+      let seen = false
+      const timers = []
+      const findViewer = () => {
+        const list = document.querySelectorAll?.('.fork-viewer')
+        return list && list.length ? list[list.length - 1] : null
+      }
+      const cleanup = () => {
+        if (disposed) return
+        disposed = true
+        for (const id of timers) clearTimeout(id)
+        try { observer?.disconnect() } catch {}
+        window.removeEventListener('resize', sync)
+        window.visualViewport?.removeEventListener('resize', sync)
+        if (stopHostViewerWatch === cleanup) stopHostViewerWatch = null
+      }
+      const sync = () => {
+        if (disposed) return
+        const viewer = findViewer()
+        if (!viewer) {
+          if (seen) cleanup()
+          return
+        }
+        seen = true
+        if (applyFullViewportBox(viewer)) {
+          try { window.dispatchEvent(new Event('resize')) } catch {}
+        }
+      }
+      const observer = typeof MutationObserver === 'function' && document.body
+        ? new MutationObserver(sync)
+        : null
+      try { observer?.observe(document.body, { childList: true, subtree: false }) } catch {}
+      window.addEventListener('resize', sync)
+      window.visualViewport?.addEventListener('resize', sync)
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { sync(); requestAnimationFrame(sync) })
+      }
+      timers.push(setTimeout(sync, 60), setTimeout(sync, 200), setTimeout(() => { if (!seen) cleanup() }, 2500))
+      stopHostViewerWatch = cleanup
+    }
     // 正文插图：等宽铺满；点开后是插件自己的全屏查看器（适应屏幕、双指缩放、双击放大、拖动），
     // 不再走 <a target=_blank>——APK 里那会以原始像素打开且不能缩放。
     function ChatImage({ url, caption }) {
@@ -381,7 +473,7 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
             event.stopPropagation()
             // 新宿主（tavernUi 第 11 版）有酒馆自己的大图查看器，和点开酒馆插图是同一个界面；旧宿主退回插件自带的查看器。
             if (typeof tavernUiApi?.openImage === 'function') {
-              try { tavernUiApi.openImage({ src: url, alt: caption || '插图' }); return } catch (error) { console.warn('[dsh-runninghub] 酒馆大图查看器打开失败，改用插件自带查看器', error) }
+              try { tavernUiApi.openImage({ src: url, alt: caption || '插图' }); watchHostImageViewer(); return } catch (error) { console.warn('[dsh-runninghub] 酒馆大图查看器打开失败，改用插件自带查看器', error) }
             }
             setOpen(true)
           },
@@ -439,6 +531,13 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
           } catch { /* 退回 open */ }
         }
         if (!dialog.open && !openedAsPopover) dialog.setAttribute('open', '')
+        const syncViewport = () => { applyFullViewportBox(dialog) }
+        syncViewport()
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncViewport)
+        if (typeof window !== 'undefined') {
+          window.addEventListener('resize', syncViewport)
+          window.visualViewport?.addEventListener('resize', syncViewport)
+        }
         // React 的 wheel 是被动监听，不能 preventDefault；这里挂原生监听。
         const stage = stageRef.current
         const onWheel = event => {
@@ -449,6 +548,10 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
         stage?.addEventListener('wheel', onWheel, { passive: false })
         return () => {
           stage?.removeEventListener('wheel', onWheel)
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('resize', syncViewport)
+            window.visualViewport?.removeEventListener('resize', syncViewport)
+          }
           try { if (openedAsPopover && typeof dialog.hidePopover === 'function' && (!dialog.matches || dialog.matches(':popover-open'))) dialog.hidePopover() } catch {}
           try { if (dialog.open && typeof dialog.close === 'function') dialog.close() } catch {}
           try { dialog.removeAttribute('open') } catch {}
@@ -3123,7 +3226,7 @@ img.rh-chat-image{display:block;width:100%!important;height:auto!important;max-w
         event?.stopPropagation?.()
         const caption = item.name || '生成图片'
         if (typeof tavernUiApi?.openImage === 'function') {
-          try { tavernUiApi.openImage({ src: item.url, alt: caption }); return } catch (error) { console.warn('[dsh-runninghub] 酒馆大图查看器打开失败，改用插件自带查看器', error) }
+          try { tavernUiApi.openImage({ src: item.url, alt: caption }); watchHostImageViewer(); return } catch (error) { console.warn('[dsh-runninghub] 酒馆大图查看器打开失败，改用插件自带查看器', error) }
         }
         setPreviewImage({ url: item.url, caption })
       }
